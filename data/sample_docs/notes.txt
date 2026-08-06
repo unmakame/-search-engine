@@ -1,0 +1,4 @@
+Meeting notes
+
+We discussed the search feature and the user experience during the demo.
+The team wants the engine to be fast, clear, and simple for daily work.

@@ -1,0 +1,4 @@
+Roadmap
+
+The priority is to improve search quality, add more filters, and test ranking.
+The release plan includes indexing, query parsing, and better result sorting.

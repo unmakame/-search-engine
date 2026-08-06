@@ -1,0 +1,4 @@
+Guide to building a search engine
+
+This document explains how a search engine works and why relevance matters.
+It covers indexing, tokenization, and ranking documents in a fast pipeline.
