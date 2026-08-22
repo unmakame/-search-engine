@@ -109,10 +109,11 @@ std::vector<SearchResult> SearchEngine::search(const std::string& query) const {
     }
 
     std::unordered_map<int, double> score_by_document;
+    std::unordered_set<std::string> seen_terms;
 
     for (const auto& raw_token : query_tokens) {
         const std::string normalized = normalizeToken(raw_token);
-        if (normalized.empty()) {
+        if (normalized.empty() || !seen_terms.insert(normalized).second) {
             continue;
         }
 
