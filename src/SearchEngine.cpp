@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <queue>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -97,58 +98,70 @@ void SearchEngine::indexDirectory(const std::filesystem::path& directory) {
         }
 
         for (const auto& [term, count] : term_counts) {
-            inverted_index_[term][document.id] = count;
+            auto& index = inverted_index_[term];
+            const double bonus = document.title.find(term) == std::string::npos ? 0 : 5;
+            index.weights.emplace(document.id, count + bonus);
+            index.by_weight.push_back(document.id);
         }
+    }
+
+    for (auto& entry : inverted_index_) {
+        auto& index = entry.second;
+        std::sort(index.by_weight.begin(), index.by_weight.end(), [&](int a, int b) {
+            return index.weights.at(a) > index.weights.at(b);
+        });
     }
 }
 
-std::vector<SearchResult> SearchEngine::search(const std::string& query) const {
-    const auto query_tokens = tokenize(query);
-    if (query_tokens.empty()) {
-        return {};
-    }
+std::vector<SearchResult> SearchEngine::search(const std::string& query, std::size_t limit) const {
+    if (limit == 0) return {};
 
-    std::unordered_map<int, double> score_by_document;
+    std::vector<const TermIndex*> terms;
     std::unordered_set<std::string> seen_terms;
-
-    for (const auto& raw_token : query_tokens) {
-        const std::string normalized = normalizeToken(raw_token);
-        if (normalized.empty() || !seen_terms.insert(normalized).second) {
-            continue;
-        }
-
-        const auto it = inverted_index_.find(normalized);
-        if (it == inverted_index_.end()) {
-            continue;
-        }
-
-        for (const auto& [document_id, term_frequency] : it->second) {
-            if (document_id < 0 || document_id >= static_cast<int>(documents_.size())) {
-                continue;
-            }
-
-            double score = static_cast<double>(term_frequency);
-            const auto& doc = documents_[document_id];
-            if (doc.title.find(normalized) != std::string::npos) {
-                score += 5.0;
-            }
-
-            score_by_document[document_id] += score;
+    for (const auto& token : tokenize(query)) {
+        auto it = inverted_index_.find(token);
+        if (it != inverted_index_.end() && seen_terms.insert(token).second) {
+            terms.push_back(&it->second);
         }
     }
 
+    auto better = [](const SearchResult& a, const SearchResult& b) {
+        if (a.score != b.score) return a.score > b.score;
+        if (a.title != b.title) return a.title < b.title;
+        return a.id < b.id;
+    };
+    std::priority_queue<SearchResult, std::vector<SearchResult>, decltype(better)> best(better);
+    std::unordered_set<int> scored;
+    for (std::size_t depth = 0; ; ++depth) {
+        double unseen_bound = 0;
+        for (const auto* term : terms) {
+            if (depth >= term->by_weight.size()) continue;
+            const int id = term->by_weight[depth];
+            unseen_bound += term->weights.at(id);
+            if (!scored.insert(id).second) continue;
+
+            double score = 0;
+            for (const auto* other : terms) {
+                auto it = other->weights.find(id);
+                if (it != other->weights.end()) score += it->second;
+            }
+            const auto& doc = documents_[id];
+            SearchResult candidate{doc.title, doc.path, score, id};
+            if (best.size() < limit) {
+                best.push(candidate);
+            } else if (better(candidate, best.top())) {
+                best.pop();
+                best.push(candidate);
+            }
+        }
+        // Equality can still change the winner through the title tie-break.
+        if (unseen_bound == 0 || (best.size() == limit && best.top().score > unseen_bound)) break;
+    }
     std::vector<SearchResult> results;
-    for (const auto& [document_id, score] : score_by_document) {
-        const auto& document = documents_[document_id];
-        results.push_back({document.title, document.path, score, document_id});
+    while (!best.empty()) {
+        results.push_back(best.top());
+        best.pop();
     }
-
-    std::sort(results.begin(), results.end(), [](const SearchResult& lhs, const SearchResult& rhs) {
-        if (lhs.score != rhs.score) {
-            return lhs.score > rhs.score;
-        }
-        return lhs.title < rhs.title;
-    });
-
+    std::reverse(results.begin(), results.end());
     return results;
 }
