@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <queue>
 #include <sstream>
@@ -80,6 +81,8 @@ void SearchEngine::indexDirectory(const std::filesystem::path& directory) {
 
     std::sort(files.begin(), files.end());
 
+    std::vector<std::size_t> document_lengths;
+    std::size_t total_length = 0;
     for (const auto& path : files) {
         DocumentInfo document;
         document.id = static_cast<int>(documents_.size());
@@ -89,7 +92,10 @@ void SearchEngine::indexDirectory(const std::filesystem::path& directory) {
         documents_.push_back(document);
 
         std::unordered_map<std::string, int> term_counts;
-        for (const auto& token : tokenize(document.content)) {
+        const auto tokens = tokenize(document.content);
+        document_lengths.push_back(tokens.size());
+        total_length += tokens.size();
+        for (const auto& token : tokens) {
             const std::string normalized = normalizeToken(token);
             if (normalized.empty()) {
                 continue;
@@ -99,14 +105,27 @@ void SearchEngine::indexDirectory(const std::filesystem::path& directory) {
 
         for (const auto& [term, count] : term_counts) {
             auto& index = inverted_index_[term];
-            const double bonus = document.title.find(term) == std::string::npos ? 0 : 5;
-            index.weights.emplace(document.id, count + bonus);
+            index.weights.emplace(document.id, count);
             index.by_weight.push_back(document.id);
         }
     }
 
+    if (total_length == 0) return;
+
+    constexpr double k1 = 1.2;
+    constexpr double b = 0.75;
+    const double document_count = documents_.size();
+    const double average_length = total_length / document_count;
     for (auto& entry : inverted_index_) {
         auto& index = entry.second;
+        const double document_frequency = index.weights.size();
+        const double idf = std::log1p((document_count - document_frequency + 0.5) /
+                                      (document_frequency + 0.5));
+        for (auto& [id, weight] : index.weights) {
+            const double length_ratio = document_lengths[id] / average_length;
+            const double normalization = k1 * (1.0 - b + b * length_ratio);
+            weight = idf * (weight * (k1 + 1.0)) / (weight + normalization);
+        }
         std::sort(index.by_weight.begin(), index.by_weight.end(), [&](int a, int b) {
             return index.weights.at(a) > index.weights.at(b);
         });
